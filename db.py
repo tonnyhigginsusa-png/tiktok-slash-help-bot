@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS targets (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id     INTEGER NOT NULL,
     code        TEXT NOT NULL,
-    tiktok_name TEXT,
+    label_code TEXT,
     created_at  INTEGER NOT NULL,
     status      TEXT NOT NULL DEFAULT 'open',      -- open | ready | winner | expired
     slots_filled INTEGER NOT NULL DEFAULT 0,
@@ -71,8 +71,32 @@ CREATE TABLE IF NOT EXISTS campaign (
     v TEXT
 );
 
+CREATE TABLE IF NOT EXISTS streak (
+    user_id     INTEGER PRIMARY KEY,
+    day         TEXT NOT NULL,
+    helps       INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS strikes (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL,
+    kind        TEXT NOT NULL,            -- skipped | too_fast | idle | spam_code
+    detail      TEXT,
+    created_at  INTEGER NOT NULL,
+    active      INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS bot_log (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind        TEXT NOT NULL,
+    user_id     INTEGER,
+    detail      TEXT,
+    created_at  INTEGER NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_targets_status ON targets(status, deadline_at);
 CREATE INDEX IF NOT EXISTS idx_assign_helper ON assignments(helper_id, status);
+CREATE INDEX IF NOT EXISTS idx_strikes_user ON strikes(user_id, active);
 """
 
 
@@ -134,21 +158,21 @@ def get_user(user_id: int) -> sqlite3.Row | None:
         return c.execute("SELECT * FROM users WHERE user_id=?", (user_id,)).fetchone()
 
 
-def set_target(user_id: int, code: str, tiktok_name: str | None = None) -> dict:
+def set_target(user_id: int, code: str, label_code: str | None = None) -> dict:
     """Create or update the user's own target (the code they want helped)."""
     with conn() as c:
         cur = c.execute("SELECT * FROM targets WHERE user_id=?", (user_id,)).fetchone()
         if cur:
             c.execute(
-                "UPDATE targets SET code=?, tiktok_name=? WHERE user_id=?",
-                (code.strip(), tiktok_name, user_id),
+                "UPDATE targets SET code=?, label_code=? WHERE user_id=?",
+                (code.strip(), label_code, user_id),
             )
             return dict(c.execute("SELECT * FROM targets WHERE user_id=?", (user_id,)).fetchone())
         deadline = now() + CONFIG.deadline_hours * 3600
         c.execute(
-            "INSERT INTO targets(user_id,code,tiktok_name,created_at,deadline_at,slots_needed)"
+            "INSERT INTO targets(user_id,code,label_code,created_at,deadline_at,slots_needed)"
             " VALUES(?,?,?,?,?,?)",
-            (user_id, code.strip(), tiktok_name, now(), deadline, CONFIG.slots_per_split),
+            (user_id, code.strip(), label_code, now(), deadline, CONFIG.slots_per_split),
         )
         return dict(c.execute("SELECT * FROM targets WHERE user_id=?", (user_id,)).fetchone())
 
@@ -279,3 +303,25 @@ def stats() -> dict:
             "winners": c.execute("SELECT COUNT(*) n FROM targets WHERE status='winner'").fetchone()["n"],
             "helps": c.execute("SELECT COUNT(*) n FROM help_log").fetchone()["n"],
         }
+
+
+# ── re-export the trust layer so `import db` exposes everything ──
+from db_trust import (  # noqa: E402,F401
+    active_strikes,
+    add_strike,
+    all_users,
+    ban_user,
+    cheaters,
+    clear_strikes,
+    eligible_for_winner,
+    is_banned,
+    leaderboard,
+    log_event,
+    recent_log,
+    requeue_ready_without_help,
+    stale_helpers,
+    streak_bump,
+    today_str,
+    unban_user,
+    user_full,
+)
